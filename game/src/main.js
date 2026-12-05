@@ -3,7 +3,7 @@
 // paints what is there. The game moves between four screens: title, play, paused
 // and mission over. Mute with M; restart with R.
 //
-// ?seed=N fixes the galaxy. ?shot=start|cruise|scan|end (with &seed=N) stages
+// ?seed=N fixes the galaxy. ?shot=cruise|harvest|scan|end (with &seed=N) stages
 // that scene instead of running the loop, paints it twice and sets
 // window.__shotReady for a screenshot.
 import { BEST_KEY, STEP } from './config.js';

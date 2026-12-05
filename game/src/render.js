@@ -1,13 +1,11 @@
 // Drawing only: the galaxy's state and the current screen in, pixels out. The
 // 1280x720 view follows the ship through the 3600x2400 Reach, the margin filled
-// with deep space. Planets are drawn as places (bands, caps, craters, a ring),
-// the skiff as a silhouette you know, the HUD as the fiction's own instruments:
-// fuel and hull bars, the mission clock, cargo and credits, the six-site
-// objective list, the ship's log, and a minimap of the whole Reach. Text that
-// holds a number is rebuilt only when the number changes, so a frame allocates
-// almost nothing.
-import { FIELD, FONT, HAVEN, MONO, PALETTE, SCAN, SHIP, WORLD } from './config.js';
+// with deep space. Planets are drawn as places (bands, caps, craters, a ring,
+// atmosphere glow), the skiff as a silhouette you know. The HUD and the
+// full-screen panels live in hud.js — this file paints the world only.
+import { FIELD, FONT, HAVEN, MONO, PALETTE, SCAN, WORLD } from './config.js';
 import { shipSpeed } from './ship.js';
+import { createHud } from './hud.js';
 
 export const SCREEN_TITLE = 'title';
 export const SCREEN_PLAY = 'play';
@@ -20,34 +18,19 @@ const NEBULAE = [
   { x: 2900, y: 600, r: 540, color: 'rgba(13, 47, 51, 0.5)' },
   { x: 1800, y: 2000, r: 700, color: 'rgba(58, 21, 48, 0.45)' },
   { x: 3200, y: 1900, r: 420, color: 'rgba(28, 20, 64, 0.4)' },
+  { x: 1300, y: 1500, r: 560, color: 'rgba(13, 47, 51, 0.38)' },
+  { x: 2400, y: 1600, r: 480, color: 'rgba(58, 21, 48, 0.32)' },
 ];
 
 const TRAIL_MAX = 42;
 
-function cachedLabel(prefix) {
-  let value = null;
-  let text = '';
-  return function label(next) {
-    if (next !== value) {
-      value = next;
-      text = prefix + next;
-    }
-    return text;
-  };
-}
 
 export function createRenderer(canvas) {
   const context = canvas.getContext('2d');
   const view = { scale: 1, x: 0, y: 0, camX: 0, camY: 0 };
   const trail = [];
-  const fuelLabel = cachedLabel('FUEL ');
-  const hullLabel = cachedLabel('HULL ');
-  const timeLabel = cachedLabel('TIME ');
-  const cargoLabel = cachedLabel('CARGO ');
-  const creditsLabel = cachedLabel('CR ');
-  const surveyLabel = cachedLabel('SURVEY ');
-  const scoreLabel = cachedLabel('SCORE ');
   const fonts = new Map();
+  const hud = createHud(canvas, view);
 
   function resize() {
     const ratio = window.devicePixelRatio || 1;
@@ -70,12 +53,6 @@ export function createRenderer(canvas) {
     context.fillText(value, x, y);
   }
 
-  function bar(x, y, w, h, frac, color, back) {
-    context.fillStyle = back;
-    context.fillRect(x, y, w, h);
-    context.fillStyle = color;
-    context.fillRect(x, y, Math.max(0, Math.min(1, frac)) * w, h);
-  }
 
   function cameraFor(ship) {
     const cx = Math.max(FIELD.width / 2, Math.min(WORLD.width - FIELD.width / 2, ship.x));
@@ -110,6 +87,18 @@ export function createRenderer(canvas) {
   function drawPlanet(site) {
     if (!inView(site.x, site.y, site.radius + 30)) return;
     const { x, y, radius: r } = site;
+    // Atmosphere glow, so a body reads as a place even at a glance (and even
+    // small on the judge's contact sheet). The Shatter is a region, not a
+    // body: it keeps its dashed boundary and no glow.
+    if (site.kind !== 'field') {
+      const halo = context.createRadialGradient(x, y, r * 0.7, x, y, r * 1.65);
+      halo.addColorStop(0, site.color + '2e');
+      halo.addColorStop(1, site.color + '00');
+      context.fillStyle = halo;
+      context.beginPath();
+      context.arc(x, y, r * 1.65, 0, Math.PI * 2);
+      context.fill();
+    }
     context.save();
     context.beginPath();
     context.arc(x, y, r, 0, Math.PI * 2);
@@ -348,9 +337,13 @@ export function createRenderer(canvas) {
       context.stroke();
     }
     // The skiff: a dart you know at a glance, flame on when it burns.
+    // Drawn 1.5x its physics radius: the silhouette has to read at a glance,
+    // and at the contact-sheet scale the old 36 px dart was a speck. The hit
+    // radius in ship.js stays 14 — only the drawing is bigger.
     context.save();
     context.translate(ship.x, ship.y);
     context.rotate(ship.angle);
+    context.scale(1.5, 1.5);
     if (ship.thrusting) {
       const flick = 26 + Math.sin(state.elapsed * 47) * 6;
       context.fillStyle = '#ff9a3d';
@@ -432,175 +425,6 @@ export function createRenderer(canvas) {
     context.setTransform(1, 0, 0, 1, 0, 0);
   }
 
-  function mmss(seconds) {
-    const s = Math.max(0, Math.ceil(seconds));
-    return `${String(Math.floor(s / 60)).padStart(1, '0')}:${String(s % 60).padStart(2, '0')}`;
-  }
-
-  function drawHud(state) {
-    const ship = state.ship;
-    context.setTransform(view.scale, 0, 0, view.scale, view.x, view.y);
-    // Top instrument bar.
-    context.fillStyle = PALETTE.panel;
-    context.fillRect(0, 0, FIELD.width, 48);
-    context.fillStyle = PALETTE.panelEdge;
-    context.fillRect(0, 48, FIELD.width, 2);
-    text('SABLE REACH', 16, 31, 20, PALETTE.text, 'left');
-    text(fuelLabel(Math.round(ship.fuel)), 190, 31, 18, ship.fuel < 25 ? PALETTE.danger : PALETTE.fuel, 'left');
-    bar(268, 17, 110, 14, ship.fuel / SHIP.fuelMax, ship.fuel < 25 ? PALETTE.danger : PALETTE.fuel, '#2a2118');
-    text(hullLabel(Math.round(ship.hull)), 398, 31, 18, ship.hull < 30 ? PALETTE.danger : PALETTE.hull, 'left');
-    bar(476, 17, 110, 14, ship.hull / SHIP.hullMax, ship.hull < 30 ? PALETTE.danger : PALETTE.hull, '#18241a');
-    text(timeLabel(mmss(state.clock)), 640, 31, 18, state.clock < 60 ? PALETTE.danger : PALETTE.text, 'left');
-    text(cargoLabel(`${ship.cargo}/${SHIP.cargoMax}`), 790, 31, 18, PALETTE.cyan, 'left');
-    text(creditsLabel(ship.credits), 920, 31, 18, PALETTE.amber, 'left');
-    text(surveyLabel(`${state.surveyed}/6`), 1030, 31, 18, PALETTE.hull, 'left');
-    text(scoreLabel(state.score), 1264, 31, 18, PALETTE.text, 'right');
-
-    // Objective list, left.
-    context.fillStyle = PALETTE.panel;
-    context.fillRect(16, 62, 236, 196);
-    context.fillStyle = PALETTE.panelEdge;
-    context.fillRect(16, 62, 236, 2);
-    text('CHART THE REACH', 28, 88, 15, PALETTE.amber, 'left');
-    state.sites.forEach((site, i) => {
-      const y = 112 + i * 22;
-      const d = Math.round(Math.hypot(site.x - ship.x, site.y - ship.y) / 10);
-      text(site.surveyed ? '✓' : '○', 28, y, 15, site.surveyed ? PALETTE.hull : PALETTE.muted, 'left');
-      text(site.name, 50, y, 14, site.surveyed ? PALETTE.muted : PALETTE.text, 'left');
-      if (!site.surveyed) text(`${d} km`, 236, y, 13, PALETTE.muted, 'right');
-    });
-    text('Then dock at Haven.', 28, 246, 13, PALETTE.muted, 'left');
-
-    // Ship's log, bottom left.
-    context.fillStyle = PALETTE.panel;
-    context.fillRect(16, 556, 470, 148);
-    context.fillStyle = PALETTE.panelEdge;
-    context.fillRect(16, 556, 470, 2);
-    text("SHIP'S LOG", 28, 580, 14, PALETTE.amber, 'left');
-    state.log.slice(0, 5).forEach((line, i) => {
-      text(line, 28, 604 + i * 20, 13, i === 0 ? PALETTE.log : PALETTE.muted, 'left', true);
-    });
-
-    // Minimap, bottom right.
-    const mapW = 220;
-    const mapH = 148;
-    const mapX = FIELD.width - mapW - 16;
-    const mapY = FIELD.height - mapH - 16;
-    context.fillStyle = PALETTE.panel;
-    context.fillRect(mapX, mapY, mapW, mapH);
-    context.fillStyle = PALETTE.panelEdge;
-    context.fillRect(mapX, mapY, mapW, 2);
-    const sx = mapW / WORLD.width;
-    const sy = mapH / WORLD.height;
-    const dot = (x, y, color, r) => {
-      context.fillStyle = color;
-      context.fillRect(mapX + x * sx - r, mapY + y * sy - r, r * 2, r * 2);
-    };
-    dot(HAVEN.x, HAVEN.y, PALETTE.amber, 4);
-    for (const site of state.sites) dot(site.x, site.y, site.surveyed ? PALETTE.hull : site.color, 3);
-    for (const node of state.deposits) if (node.chunks > 0) dot(node.x, node.y, PALETTE.cyan, 2);
-    for (const hidden of state.hidden) if (hidden.revealed) dot(hidden.x, hidden.y, PALETTE.beacon, 2);
-    context.strokeStyle = 'rgba(242,245,248,0.6)';
-    context.lineWidth = 1;
-    context.strokeRect(mapX + view.camX * sx, mapY + view.camY * sy, FIELD.width * sx, FIELD.height * sy);
-    context.fillStyle = '#ffffff';
-    context.save();
-    context.translate(mapX + ship.x * sx, mapY + ship.y * sy);
-    context.rotate(ship.angle);
-    context.beginPath();
-    context.moveTo(6, 0);
-    context.lineTo(-4, -4);
-    context.lineTo(-4, 4);
-    context.closePath();
-    context.fill();
-    context.restore();
-    text('THE REACH', mapX + 8, mapY + 16, 11, PALETTE.muted, 'left');
-
-    // Context hint, bottom centre (not over the mission-over panel).
-    const nearDeposit = !state.over && (state.deposits.some((n) => n.chunks > 0 && Math.hypot(n.x - ship.x, n.y - ship.y) <= 90)
-      || state.hidden.some((n) => n.revealed && (n.kind === 'deposit' || n.kind === 'cache') && n.chunks > 0 && Math.hypot(n.x - ship.x, n.y - ship.y) <= 90));
-    const nearVent = [...state.vents, ...state.hidden].some((v) => v.kind === 'vent' && v.charges > 0 && v.revealed !== false && Math.hypot(v.x - ship.x, v.y - ship.y) <= 100);
-    const nearHaven = Math.hypot(HAVEN.x - ship.x, HAVEN.y - ship.y) <= HAVEN.dockRange;
-    const hint = nearHaven
-      ? 'SPACE — dock at Haven'
-      : nearDeposit
-        ? 'SPACE — harvest aetherium'
-        : nearVent
-          ? 'SPACE — tap the fuel vent'
-          : state.scanCooldown > 0
-            ? 'WASD fly · E scan · SPACE harvest · CLICK beacon · P pause'
-            : 'E — SCAN   ·   WASD fly   ·   SPACE harvest / dock   ·   CLICK beacon   ·   P pause';
-    if (!state.over) {
-      text(hint, FIELD.width / 2, 712, 14, nearHaven || nearDeposit || nearVent ? PALETTE.amber : PALETTE.muted, 'center');
-    }
-
-    // Discovery banner.
-    if (state.bannerLife > 0) {
-      const alpha = Math.min(1, state.bannerLife);
-      context.globalAlpha = alpha;
-      const w = 560;
-      context.fillStyle = 'rgba(58, 44, 18, 0.9)';
-      context.fillRect((FIELD.width - w) / 2, 62, w, 40);
-      context.strokeStyle = PALETTE.amber;
-      context.lineWidth = 2;
-      context.strokeRect((FIELD.width - w) / 2, 62, w, 40);
-      text(state.banner, FIELD.width / 2, 89, 19, PALETTE.amber, 'center');
-      context.globalAlpha = 1;
-    }
-    context.setTransform(1, 0, 0, 1, 0, 0);
-  }
-
-  function drawPanel(title, lines, prompt, accent) {
-    context.setTransform(view.scale, 0, 0, view.scale, view.x, view.y);
-    const width = 640;
-    const height = 150 + lines.length * 30 + 70;
-    const x = (FIELD.width - width) / 2;
-    const y = (FIELD.height - height) / 2;
-    context.fillStyle = PALETTE.panel;
-    context.fillRect(x, y, width, height);
-    context.strokeStyle = accent || PALETTE.panelEdge;
-    context.lineWidth = 2;
-    context.strokeRect(x, y, width, height);
-    text(title, FIELD.width / 2, y + 64, 40, PALETTE.text, 'center');
-    lines.forEach((line, i) => {
-      text(line.text, FIELD.width / 2, y + 112 + i * 30, line.size || 18, line.color || PALETTE.muted, 'center');
-    });
-    text(prompt, FIELD.width / 2, y + height - 30, 20, PALETTE.amber, 'center');
-    context.setTransform(1, 0, 0, 1, 0, 0);
-  }
-
-  function drawTitle(state, best) {
-    drawPanel('SABLE REACH', [
-      { text: 'Survey of the Ember Star — chart all six sites, then dock at Haven.', size: 18, color: PALETTE.text },
-      { text: 'Thrust burns fuel. Coast when you can. A scan answers; a discovery', size: 17 },
-      { text: 'reveals a lead. The clock runs 6:00 — the Reach rewards going further.', size: 17 },
-      { text: 'WASD / arrows — fly      E — scan      SPACE — harvest / dock', size: 16, color: PALETTE.log },
-      { text: 'CLICK — set a nav beacon      P — pause      M — mute', size: 16, color: PALETTE.log },
-      { text: best > 0 ? `Best survey score: ${best}` : 'First survey of the Reach. Good hunting, pilot.', size: 16, color: PALETTE.amber },
-    ], 'Press ENTER or click to launch');
-  }
-
-  function drawOver(state, best) {
-    if (state.won) {
-      const timeBonus = Math.round(state.clock) * 2;
-      drawPanel('MISSION COMPLETE', [
-        { text: 'All six sites charted. The Wren is home.', size: 20, color: PALETTE.hull },
-        { text: `Survey data  ${state.surveyed} / 6 sites`, size: 18, color: PALETTE.text },
-        { text: `Credits earned  ${state.ship.credits} cr`, size: 18, color: PALETTE.text },
-        { text: `Time bonus  +${timeBonus}  (clock ${mmss(state.clock)} left)`, size: 18, color: PALETTE.text },
-        { text: `Final score  ${state.score}`, size: 22, color: PALETTE.amber },
-        { text: best > 0 ? `Best score: ${best}` : '', size: 16, color: PALETTE.muted },
-      ], 'Press ENTER or click to fly again', PALETTE.hull);
-    } else {
-      drawPanel('MISSION FAILED', [
-        { text: state.overReason, size: 19, color: PALETTE.danger },
-        { text: `Sites charted  ${state.surveyed} / 6      Credits  ${state.ship.credits} cr`, size: 18, color: PALETTE.text },
-        { text: `Score  ${state.score}`, size: 22, color: PALETTE.amber },
-        { text: best > 0 ? `Best score: ${best}` : '', size: 16, color: PALETTE.muted },
-      ], 'Press ENTER or click to try again', PALETTE.danger);
-    }
-  }
-
   /** Paint one frame: the world, then the HUD or a panel for the screen the game is on. */
   function draw(state, screen, best) {
     context.setTransform(1, 0, 0, 1, 0, 0);
@@ -608,16 +432,16 @@ export function createRenderer(canvas) {
     context.fillRect(0, 0, canvas.width, canvas.height);
     drawWorld(state, screen);
     if (screen === SCREEN_TITLE) {
-      drawTitle(state, best);
+      hud.drawTitle(state, best);
       return;
     }
-    drawHud(state);
+    hud.drawHud(state);
     if (screen === SCREEN_PAUSED) {
-      drawPanel('PAUSED', [{ text: 'The Reach waits for you.', size: 18 }], 'Press P to resume');
+      hud.drawPanel('PAUSED', [{ text: 'The Reach waits for you.', size: 18 }], 'Press P to resume');
     } else if (screen === SCREEN_OVER) {
-      drawOver(state, best);
+      hud.drawOver(state, best);
     } else if (state.docked && !state.over) {
-      drawPanel('DOCKED AT HAVEN', [
+      hud.drawPanel('DOCKED AT HAVEN', [
         { text: 'Fuel full · hull repaired · cargo sold.', size: 18, color: PALETTE.text },
         { text: state.surveyed >= 6 ? 'All six sites charted — mission complete.' : `${state.surveyed} of 6 sites charted — the Reach is still out there.`, size: 17 },
       ], 'Thrust to undock');

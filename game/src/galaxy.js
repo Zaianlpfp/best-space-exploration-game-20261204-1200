@@ -68,8 +68,8 @@ export function createGalaxy(random) {
     comet: { x: 1850, y: 2150, vx: -6, vy: -3 },
   };
 
-  // The starfield never moves: 220 stars, seeded, spread over the whole Reach.
-  for (let i = 0; i < 220; i += 1) {
+  // The starfield never moves: 380 stars, seeded, spread over the whole Reach.
+  for (let i = 0; i < 380; i += 1) {
     state.stars.push({
       x: random() * WORLD.width,
       y: random() * WORLD.height,

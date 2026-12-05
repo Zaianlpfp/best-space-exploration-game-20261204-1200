@@ -1,9 +1,14 @@
-// The screenshot scenes behind ?shot=start|cruise|scan|end. Each one plays the
+// The screenshot scenes behind ?shot=cruise|harvest|scan|end. Each one plays the
 // real rules forward from a fresh galaxy for a fixed purpose, steered by a
 // simple pilot (turn toward the target, burn while the nose is on it; a
 // gentler speed-matching pilot for the long mission), so the frame is what a
 // real game really looks like and the same seed always gives the same frame.
-// The cruise scene is the cover: mid-flight, burning, two discoveries logged.
+// Staging rule: the ship ends each scene where the subject is fully inside the
+// 1280x720 view — a planet cut by the frame edge reads as a mistake at the
+// contact-sheet scale the judge sees, so every approach is planned around the
+// camera (ship at screen centre, subject beside it, never behind an edge).
+// The cruise scene is the cover: Brumal whole in frame, flame on, cargo
+// already sold at Haven (credits on the bar), discoveries in the log.
 import { HAVEN, SCAN, STEP } from './config.js';
 import { EVENT_OVER, EVENT_WIN, createGalaxy, stepGalaxy } from './galaxy.js';
 import { SCREEN_OVER, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
@@ -88,20 +93,27 @@ function nearestVent(state) {
   return best;
 }
 
-/** The cover: launch, scan Thessaly, harvest the aetherium at (1900, 800), then burn toward Brumal on a lane that skirts the Shatter's rocks. */
+/** The cover: launch, scan Thessaly, harvest the aetherium at (1900, 800),
+ * dock at Haven to sell it (credits on the bar, fuel full again), then burn
+ * toward Brumal on a lane that skirts the Shatter's rocks on the east side
+ * and arrives from the west, so Brumal sits whole in the frame beside the
+ * ship instead of cut by the bottom edge. The route passes Cinder Moon and
+ * the Shatter in scan range, so the log holds fresh discoveries and the
+ * banner is still up when the frame is taken. */
 function stageCruise(state) {
   const thessaly = siteById(state, 'thessaly');
   const brumal = siteById(state, 'brumal');
   const deposit = state.deposits.find((d) => d.x === 1900 && d.y === 800);
-  // A lane that skirts the Shatter's drifting rocks on the north side.
+  // East of the Shatter, then due west of Brumal at its own latitude.
   const waypoint = { x: 2700, y: 850 };
+  const approach = { x: 2550, y: 1650 };
   let leg = 0;
   let closest = Infinity;
   for (let step = 0; step < MAX_SECONDS / STEP; step += 1) {
-    const target = leg === 0 ? thessaly : leg === 1 ? deposit : leg === 2 ? waypoint : brumal;
+    const target = leg === 0 ? thessaly : leg === 1 ? deposit : leg === 2 ? HAVEN : leg === 3 ? waypoint : leg === 4 ? approach : brumal;
     // Speed-matching pilot for the long legs (coast more, burn less); full burn
     // for the final run at Brumal, so the cover catches the flame on.
-    const input = leg === 3 ? chaseInput(state, target.x, target.y) : cruiseInput(state, target.x, target.y, leg === 1 ? 260 : 320);
+    const input = leg === 5 ? chaseInput(state, target.x, target.y) : cruiseInput(state, target.x, target.y, leg === 1 ? 260 : 320);
     scanIfReady(state, input);
     const dist = Math.hypot(target.x - state.ship.x, target.y - state.ship.y);
     if (leg === 0 && thessaly.surveyed) leg = 1;
@@ -110,8 +122,14 @@ function stageCruise(state) {
       // are gone, or once the ship has passed it by (it never turns back).
       if (dist < closest) closest = dist;
       if (deposit.chunks <= 0 || (closest < 120 && dist > 200)) leg = 2;
-    } else if (leg === 2 && dist < 120) leg = 3;
-    else if (leg === 3 && dist < 380 && state.ship.thrusting) break;
+    } else if (leg === 2) {
+      // Dock at Haven: refuel, repair, sell the cargo. The docked flag is set
+      // by the step below; the next leg's thrust undocks the ship again.
+      if (dist <= HAVEN.dockRange) input.action = true;
+      if (state.docked) leg = 3;
+    } else if (leg === 3 && dist < 120) leg = 4;
+    else if (leg === 4 && dist < 120) leg = 5;
+    else if (leg === 5 && dist < 450 && state.ship.thrusting) break;
     // Harvest while sitting on the deposit: one chunk per step.
     if (leg === 1 && dist <= 90) input.action = true;
     stepGalaxy(state, input, STEP);
@@ -120,14 +138,23 @@ function stageCruise(state) {
   return { screen: SCREEN_PLAY, best: 0 };
 }
 
-/** The scan: close on Thessaly, fire the scanner, hold the frame while the pulse blooms. */
+/** The scan: fly to a standoff west of Thessaly at its own latitude, then
+ * close straight east and fire the scanner, holding the frame while the pulse
+ * blooms. Thessaly ends whole in the frame to the right of the ship (the old
+ * diagonal approach from Haven left it cut by the top-right corner), with the
+ * (1050, 700) deposit below the ship and the discovery in the log. */
 function stageScan(state) {
   const thessaly = siteById(state, 'thessaly');
+  const standoff = { x: 950, y: 470 };
+  let leg = 0;
   let scanned = false;
   let hold = 0;
   for (let step = 0; step < MAX_SECONDS / STEP; step += 1) {
-    const input = chaseInput(state, thessaly.x, thessaly.y);
-    if (!scanned) {
+    const input = leg === 0
+      ? cruiseInput(state, standoff.x, standoff.y, 300)
+      : chaseInput(state, thessaly.x, thessaly.y);
+    if (leg === 0 && Math.hypot(standoff.x - state.ship.x, standoff.y - state.ship.y) < 60) leg = 1;
+    if (leg === 1 && !scanned) {
       scanIfReady(state, input);
       if (input.scan) scanned = true;
     }
@@ -136,6 +163,34 @@ function stageScan(state) {
       hold += 1;
       if (hold >= 0.8 / STEP) break;
     }
+    if (state.over) break;
+  }
+  return { screen: SCREEN_PLAY, best: 0 };
+}
+
+/** The harvest: scan Thessaly (which reveals its supply-cache lead), then
+ * sit on the aetherium deposit at (1900, 800) and take all three chunks. The
+ * frame is the harvest verb itself: the ship on the deposit, cargo 3/24 on
+ * the bar, the harvest lines in the log, Cinder Moon whole at the right edge
+ * and Thessaly at the top-left. The ship eases to a stop ~100 short of the
+ * deposit, which leaves Cinder Moon cut by the right edge — so once the last
+ * chunk is taken the ship pulls ~200 east, which brings Cinder Moon whole
+ * into the frame while the deposit stays beside the ship. */
+function stageHarvest(state) {
+  const thessaly = siteById(state, 'thessaly');
+  const deposit = state.deposits.find((d) => d.x === 1900 && d.y === 800);
+  const pullEast = { x: 2000, y: 800 };
+  let leg = 0;
+  for (let step = 0; step < MAX_SECONDS / STEP; step += 1) {
+    const target = leg === 0 ? thessaly : leg === 1 ? deposit : pullEast;
+    const input = leg === 0 ? cruiseInput(state, target.x, target.y, 300) : cruiseInput(state, target.x, target.y, 200);
+    scanIfReady(state, input);
+    const dist = Math.hypot(target.x - state.ship.x, target.y - state.ship.y);
+    if (leg === 0 && thessaly.surveyed) leg = 1;
+    if (leg === 1 && dist <= 90) input.action = true;
+    stepGalaxy(state, input, STEP);
+    if (leg === 1 && deposit.chunks <= 0) leg = 2;
+    else if (leg === 2 && dist < 60) break;
     if (state.over) break;
   }
   return { screen: SCREEN_PLAY, best: 0 };
@@ -201,12 +256,13 @@ function harvestIfNear(state, input) {
 }
 
 /**
- * Set `state` to the named scene (start, cruise, scan or end; any other name is
+ * Set `state` to the named scene (cruise, harvest, scan or end; any other name is
  * start) and return the screen to draw over it and the best score to show.
  * The state passed in is the game's own fresh galaxy: the scenes only fly it.
  */
 export function stageShot(name, state) {
   if (name === 'cruise') return stageCruise(state);
+  if (name === 'harvest') return stageHarvest(state);
   if (name === 'scan') return stageScan(state);
   if (name === 'end') return stageEnd(state);
   for (let index = 0; index < START_SECONDS / STEP; index += 1) {

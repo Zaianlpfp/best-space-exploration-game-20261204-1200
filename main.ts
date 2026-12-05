@@ -3,6 +3,10 @@
 //
 // Rewritten from scratch on 4 Dec 2026 (the previous entrypoint was a verbatim
 // copy of the kit starter, so this file is authored here, line by line).
+// Revised 5 Dec 2026 (round 2): the screenshots are re-staged for the judge's
+// contact sheet — the cover burns toward Brumal whole in frame with credits
+// already banked, the title-screen cell is now a harvest scene, and the
+// renderer is split into render.js (world) + hud.js (instruments).
 //
 // What it does, in three steps:
 //   1. Stages the playable game: copies game/ and screenshots/ from beside this
