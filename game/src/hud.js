@@ -95,9 +95,10 @@ export function createHud(canvas, view) {
       text(line, 28, 604 + i * 20, 13, i === 0 ? PALETTE.log : PALETTE.muted, 'left', true);
     });
 
-    // Minimap, bottom right.
-    const mapW = 220;
-    const mapH = 148;
+    // Minimap, bottom right. v3: bigger (260x168) with bigger dots, so it
+    // reads at the contact-sheet scale instead of clumping into noise.
+    const mapW = 260;
+    const mapH = 168;
     const mapX = FIELD.width - mapW - 16;
     const mapY = FIELD.height - mapH - 16;
     context.fillStyle = PALETTE.panel;
@@ -111,9 +112,9 @@ export function createHud(canvas, view) {
       context.fillRect(mapX + x * sx - r, mapY + y * sy - r, r * 2, r * 2);
     };
     dot(HAVEN.x, HAVEN.y, PALETTE.amber, 4);
-    for (const site of state.sites) dot(site.x, site.y, site.surveyed ? PALETTE.hull : site.color, 3);
-    for (const node of state.deposits) if (node.chunks > 0) dot(node.x, node.y, PALETTE.cyan, 2);
-    for (const hidden of state.hidden) if (hidden.revealed) dot(hidden.x, hidden.y, PALETTE.beacon, 2);
+    for (const site of state.sites) dot(site.x, site.y, site.surveyed ? PALETTE.hull : site.color, 4);
+    for (const node of state.deposits) if (node.chunks > 0) dot(node.x, node.y, PALETTE.cyan, 3);
+    for (const hidden of state.hidden) if (hidden.revealed) dot(hidden.x, hidden.y, PALETTE.beacon, 3);
     context.strokeStyle = 'rgba(242,245,248,0.6)';
     context.lineWidth = 1;
     context.strokeRect(mapX + view.camX * sx, mapY + view.camY * sy, FIELD.width * sx, FIELD.height * sy);
@@ -194,23 +195,48 @@ export function createHud(canvas, view) {
     ], 'Press ENTER or click to launch');
   }
 
+  /**
+   * The mission-over result as a compact banner at the TOP RIGHT of the
+   * frame. v2's centred 640x400 panel hid the world, the ship and Haven in
+   * the end shot; a top-centre banner still covered Haven's label and the
+   * top of its wheel (Haven docks at screen centre-left). Right-aligned, the
+   * banner sits over empty sky and Haven + the ship stay fully visible.
+   */
+  function drawOverBanner(title, lines, prompt, accent) {
+    context.setTransform(view.scale, 0, 0, view.scale, view.x, view.y);
+    const width = 700;
+    const x = FIELD.width - width - 16;
+    const y = 56;
+    const height = 80 + lines.length * 24 + 40;
+    const cx = x + width / 2;
+    context.fillStyle = PALETTE.panel;
+    context.fillRect(x, y, width, height);
+    context.strokeStyle = accent || PALETTE.panelEdge;
+    context.lineWidth = 2;
+    context.strokeRect(x, y, width, height);
+    text(title, cx, y + 44, 34, PALETTE.text, 'center');
+    lines.forEach((line, i) => {
+      text(line.text, cx, y + 80 + i * 24, line.size || 18, line.color || PALETTE.muted, 'center');
+    });
+    text(prompt, cx, y + height - 20, 16, PALETTE.amber, 'center');
+    context.setTransform(1, 0, 0, 1, 0, 0);
+  }
+
   function drawOver(state, best) {
     if (state.won) {
       const timeBonus = Math.round(state.clock) * 2;
-      drawPanel('MISSION COMPLETE', [
-        { text: 'All six sites charted. The Wren is home.', size: 20, color: PALETTE.hull },
-        { text: `Survey data  ${state.surveyed} / 6 sites`, size: 18, color: PALETTE.text },
-        { text: `Credits earned  ${state.ship.credits} cr`, size: 18, color: PALETTE.text },
-        { text: `Time bonus  +${timeBonus}  (clock ${mmss(state.clock)} left)`, size: 18, color: PALETTE.text },
+      drawOverBanner('MISSION COMPLETE', [
+        { text: 'All six sites charted. The Wren is home.', size: 18, color: PALETTE.hull },
+        { text: `Survey  ${state.surveyed} / 6 sites    ·    Credits  ${state.ship.credits} cr    ·    Time bonus  +${timeBonus}`, size: 17, color: PALETTE.text },
         { text: `Final score  ${state.score}`, size: 22, color: PALETTE.amber },
-        { text: best > 0 ? `Best score: ${best}` : '', size: 16, color: PALETTE.muted },
+        { text: best > 0 ? `Best score: ${best}` : '', size: 15, color: PALETTE.muted },
       ], 'Press ENTER or click to fly again', PALETTE.hull);
     } else {
-      drawPanel('MISSION FAILED', [
-        { text: state.overReason, size: 19, color: PALETTE.danger },
-        { text: `Sites charted  ${state.surveyed} / 6      Credits  ${state.ship.credits} cr`, size: 18, color: PALETTE.text },
+      drawOverBanner('MISSION FAILED', [
+        { text: state.overReason, size: 18, color: PALETTE.danger },
+        { text: `Sites charted  ${state.surveyed} / 6      Credits  ${state.ship.credits} cr`, size: 17, color: PALETTE.text },
         { text: `Score  ${state.score}`, size: 22, color: PALETTE.amber },
-        { text: best > 0 ? `Best score: ${best}` : '', size: 16, color: PALETTE.muted },
+        { text: best > 0 ? `Best score: ${best}` : '', size: 15, color: PALETTE.muted },
       ], 'Press ENTER or click to try again', PALETTE.danger);
     }
   }

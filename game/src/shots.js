@@ -12,6 +12,7 @@
 import { HAVEN, SCAN, STEP } from './config.js';
 import { EVENT_OVER, EVENT_WIN, createGalaxy, stepGalaxy } from './galaxy.js';
 import { SCREEN_OVER, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
+import { shipSpeed } from './ship.js';
 
 const START_SECONDS = 3;
 const MAX_SECONDS = 400;
@@ -138,59 +139,90 @@ function stageCruise(state) {
   return { screen: SCREEN_PLAY, best: 0 };
 }
 
-/** The scan: fly to a standoff west of Thessaly at its own latitude, then
- * close straight east and fire the scanner, holding the frame while the pulse
- * blooms. Thessaly ends whole in the frame to the right of the ship (the old
- * diagonal approach from Haven left it cut by the top-right corner), with the
- * (1050, 700) deposit below the ship and the discovery in the log. */
+/** The scan (v3): fly to a standoff 400 west of Thessaly at its own latitude
+ * and brake to a FULL stop, then fire the scanner and hold 1.0 s. The pulse
+ * ring is crossing Thessaly when the frame is taken (ring ~363, Thessaly
+ * ~374 away), Thessaly sits whole right of the ship, and the (1050, 700)
+ * deposit lies below the ship with its label clear of the log panel and the
+ * hint. The standoff is 400 west because the ship overshoots ~26 east while
+ * braking (v3 first cut: standoff 350 -> ship stopped 26 east, and the
+ * deposit label touched the log panel by 4 px).
+ * v2 chased Thessaly while scanning, so the ship kept closing and the pulse
+ * had already passed the planet by the frame. */
 function stageScan(state) {
   const thessaly = siteById(state, 'thessaly');
-  const standoff = { x: 950, y: 470 };
+  const standoff = { x: thessaly.x - 400, y: thessaly.y };
   let leg = 0;
   let scanned = false;
   let hold = 0;
   for (let step = 0; step < MAX_SECONDS / STEP; step += 1) {
-    const input = leg === 0
-      ? cruiseInput(state, standoff.x, standoff.y, 300)
-      : chaseInput(state, thessaly.x, thessaly.y);
-    if (leg === 0 && Math.hypot(standoff.x - state.ship.x, standoff.y - state.ship.y) < 60) leg = 1;
-    if (leg === 1 && !scanned) {
-      scanIfReady(state, input);
-      if (input.scan) scanned = true;
+    let input;
+    if (leg === 0) {
+      input = cruiseInput(state, standoff.x, standoff.y, 280);
+      if (Math.hypot(standoff.x - state.ship.x, standoff.y - state.ship.y) < 40) leg = 1;
+    } else if (leg === 1) {
+      // Brake until dead still: a drifting ship smears the composition.
+      input = { thrust: false, left: false, right: false, brake: true, scan: false, action: false };
+      if (shipSpeed(state.ship) < 20) leg = 2;
+    } else {
+      input = { thrust: false, left: false, right: false, brake: false, scan: false, action: false };
+      if (!scanned) {
+        scanIfReady(state, input);
+        if (input.scan) scanned = true;
+      }
     }
     stepGalaxy(state, input, STEP);
     if (scanned) {
       hold += 1;
-      if (hold >= 0.8 / STEP) break;
+      if (hold >= 1.0 / STEP) break;
     }
     if (state.over) break;
   }
   return { screen: SCREEN_PLAY, best: 0 };
 }
 
-/** The harvest: scan Thessaly (which reveals its supply-cache lead), then
- * sit on the aetherium deposit at (1900, 800) and take all three chunks. The
- * frame is the harvest verb itself: the ship on the deposit, cargo 3/24 on
- * the bar, the harvest lines in the log, Cinder Moon whole at the right edge
- * and Thessaly at the top-left. The ship eases to a stop ~100 short of the
- * deposit, which leaves Cinder Moon cut by the right edge — so once the last
- * chunk is taken the ship pulls ~200 east, which brings Cinder Moon whole
- * into the frame while the deposit stays beside the ship. */
+/** The harvest (v3): scan Thessaly first, then cruise to the aetherium
+ * deposit at (1900, 800) and take exactly ONE chunk — mid-harvest, two
+ * chunks left, the beam on — then brake to a full stop, pull east slowly and
+ * brake to a full stop again at (2000, 710). The frame: ship dead still,
+ * deposit beside it with the beam on, Cinder Moon whole at the right
+ * (ship x ~1980 -> view ~1340..2620; the Moon's right edge is ~1165), cargo
+ * reads 1/24. The pull-east point is 90 ABOVE the deposit's latitude so
+ * Thessaly is whole in the frame (its top edge clears the frame by ~18 px)
+ * instead of cut by the top edge. v2 took all three chunks, so the deposit
+ * vanished and the ship drifted with velocity when the frame was taken,
+ * cutting the Moon. */
 function stageHarvest(state) {
   const thessaly = siteById(state, 'thessaly');
   const deposit = state.deposits.find((d) => d.x === 1900 && d.y === 800);
-  const pullEast = { x: 2000, y: 800 };
+  const pullEast = { x: 2000, y: 710 };
   let leg = 0;
+  let harvested = false;
   for (let step = 0; step < MAX_SECONDS / STEP; step += 1) {
-    const target = leg === 0 ? thessaly : leg === 1 ? deposit : pullEast;
-    const input = leg === 0 ? cruiseInput(state, target.x, target.y, 300) : cruiseInput(state, target.x, target.y, 200);
-    scanIfReady(state, input);
-    const dist = Math.hypot(target.x - state.ship.x, target.y - state.ship.y);
-    if (leg === 0 && thessaly.surveyed) leg = 1;
-    if (leg === 1 && dist <= 90) input.action = true;
+    let input;
+    if (leg === 0) {
+      input = cruiseInput(state, thessaly.x, thessaly.y, 300);
+      scanIfReady(state, input);
+      if (thessaly.surveyed) leg = 1;
+    } else if (leg === 1) {
+      input = cruiseInput(state, deposit.x, deposit.y, 200);
+      // One chunk only: a single action step, then stop harvesting.
+      if (!harvested && Math.hypot(deposit.x - state.ship.x, deposit.y - state.ship.y) <= 90) {
+        input.action = true;
+        harvested = true;
+      }
+      if (harvested) leg = 2;
+    } else if (leg === 2) {
+      input = { thrust: false, left: false, right: false, brake: true, scan: false, action: false };
+      if (shipSpeed(state.ship) < 20) leg = 3;
+    } else if (leg === 3) {
+      input = cruiseInput(state, pullEast.x, pullEast.y, 120);
+      if (Math.hypot(pullEast.x - state.ship.x, pullEast.y - state.ship.y) < 40) leg = 4;
+    } else {
+      input = { thrust: false, left: false, right: false, brake: true, scan: false, action: false };
+      if (shipSpeed(state.ship) < 20) break;
+    }
     stepGalaxy(state, input, STEP);
-    if (leg === 1 && deposit.chunks <= 0) leg = 2;
-    else if (leg === 2 && dist < 60) break;
     if (state.over) break;
   }
   return { screen: SCREEN_PLAY, best: 0 };

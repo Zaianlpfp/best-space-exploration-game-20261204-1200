@@ -54,6 +54,8 @@ export function createGalaxy(random) {
     banner: '',
     bannerLife: 0,
     docked: false,
+    harvestBeam: null,
+    faintStars: [],
     log: [],
     sites: SITES.map((s) => ({ ...s, surveyed: false })),
     hidden: HIDDEN.map((h) => ({ ...h, revealed: false })),
@@ -82,6 +84,16 @@ export function createGalaxy(random) {
   state.asteroids.push(...placeAsteroids(random, ASTEROIDS.fieldCount, shatter.x, shatter.y, shatter.radius));
   for (let i = 0; i < ASTEROIDS.driftCount; i += 1) {
     state.asteroids.push(...placeAsteroids(random, 1, 300 + random() * (WORLD.width - 600), 300 + random() * (WORLD.height - 600), 1));
+  }
+  // A faint background layer, filled after the asteroids are placed so their
+  // seeded positions never move: the dark between stars reads less empty.
+  for (let i = 0; i < 180; i += 1) {
+    state.faintStars.push({
+      x: random() * WORLD.width,
+      y: random() * WORLD.height,
+      size: 0.5 + random() * 0.9,
+      bright: 0.1 + random() * 0.22,
+    });
   }
 
   addLog(state, 'Survey launched. Six sites to chart, then dock at Haven.');
@@ -129,6 +141,10 @@ export function stepGalaxy(state, input, dt) {
   if (state.scanCooldown > 0) state.scanCooldown -= dt;
   if (state.pulse > 0) state.pulse -= dt;
   if (state.bannerLife > 0) state.bannerLife -= dt;
+  if (state.harvestBeam) {
+    state.harvestBeam.life -= dt;
+    if (state.harvestBeam.life <= 0) state.harvestBeam = null;
+  }
 
   // The comet falls slowly along its own path, on the mission clock alone.
   state.comet.x += state.comet.vx * dt;

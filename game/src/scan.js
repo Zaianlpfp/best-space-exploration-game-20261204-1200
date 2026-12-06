@@ -83,6 +83,9 @@ export function tryHarvest(state) {
     if (distance(ship.x, ship.y, node.x, node.y) <= 90) {
       node.chunks -= 1;
       ship.cargo += 1;
+      // The harvest beam shows where the verb is happening (render.js draws
+      // it while it lives); it fades out over a few seconds in stepGalaxy.
+      state.harvestBeam = { x: node.x, y: node.y, life: 4 };
       addLog(state, `Harvested aetherium from ${node.name} (${ship.cargo}/${SHIP.cargoMax})`);
       return EVENT_HARVEST;
     }
